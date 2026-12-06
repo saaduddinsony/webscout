@@ -1,0 +1,11 @@
+{
+  "id": "books-list-to-detail",
+  "name": "Books: catalogue page -> each book's detail page",
+  "source_robot": "books-toscrape",
+  "source_inputs": {"start_url": "https://books.toscrape.com/catalogue/page-1.html"},
+  "source_dataset": "books",
+  "url_field": "url",
+  "detail_robot": "books-toscrape-detail",
+  "detail_input": "start_url",
+  "limit": 5
+}

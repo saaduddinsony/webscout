@@ -49,6 +49,36 @@ class Settings:
     # Hosts that skip robots.txt fetching (local fixtures only). Never set this for real sites.
     robots_txt_exempt_hosts: list[str] = field(default_factory=list)
 
+    # M4 monitors and alerts
+    scheduler_enabled: bool = False
+    scheduler_tick_seconds: int = 15
+    min_monitor_interval_seconds: int = 60
+    webhook_secret: str | None = None
+    email_alerts: bool = False  # off by default; also needs smtp_host
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    smtp_starttls: bool = True
+
+    # M5 bulk runs and exports
+    max_bulk_rows: int = 1000
+    google_service_account: str | None = None  # path to JSON key or the JSON itself
+
+    # M6 optional LLM helpers (OpenAI-compatible endpoint: Ollama, llama.cpp, vLLM, or a hosted API)
+    llm_enabled: bool = False
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    llm_model: str | None = None
+    llm_timeout_seconds: int = 60
+
+    def email_ready(self) -> bool:
+        return bool(self.email_alerts and self.smtp_host and (self.smtp_from or self.smtp_user))
+
+    def llm_ready(self) -> bool:
+        return bool(self.llm_enabled and self.llm_base_url and self.llm_model)
+
     @classmethod
     def from_env(cls) -> "Settings":
         home = Path(os.environ.get("WEBSCOUT_HOME", Path.home() / ".webscout"))
@@ -67,6 +97,24 @@ class Settings:
             headless=_bool("WEBSCOUT_HEADLESS", True),
             api_token=os.environ.get("WEBSCOUT_API_TOKEN") or None,
             robots_txt_exempt_hosts=_list("WEBSCOUT_ROBOTS_TXT_EXEMPT_HOSTS"),
+            scheduler_enabled=_bool("WEBSCOUT_SCHEDULER", True),
+            scheduler_tick_seconds=_int("WEBSCOUT_SCHEDULER_TICK_SECONDS", 15),
+            min_monitor_interval_seconds=_int("WEBSCOUT_MIN_MONITOR_INTERVAL_SECONDS", 60),
+            webhook_secret=os.environ.get("WEBSCOUT_WEBHOOK_SECRET") or None,
+            email_alerts=_bool("WEBSCOUT_EMAIL_ALERTS", False),
+            smtp_host=os.environ.get("WEBSCOUT_SMTP_HOST") or None,
+            smtp_port=_int("WEBSCOUT_SMTP_PORT", 587),
+            smtp_user=os.environ.get("WEBSCOUT_SMTP_USER") or None,
+            smtp_password=os.environ.get("WEBSCOUT_SMTP_PASSWORD") or None,
+            smtp_from=os.environ.get("WEBSCOUT_SMTP_FROM") or None,
+            smtp_starttls=_bool("WEBSCOUT_SMTP_STARTTLS", True),
+            max_bulk_rows=_int("WEBSCOUT_MAX_BULK_ROWS", 1000),
+            google_service_account=os.environ.get("WEBSCOUT_GOOGLE_SERVICE_ACCOUNT_JSON") or None,
+            llm_enabled=_bool("WEBSCOUT_LLM_ENABLED", False),
+            llm_base_url=os.environ.get("WEBSCOUT_LLM_BASE_URL") or None,
+            llm_api_key=os.environ.get("WEBSCOUT_LLM_API_KEY") or None,
+            llm_model=os.environ.get("WEBSCOUT_LLM_MODEL") or None,
+            llm_timeout_seconds=_int("WEBSCOUT_LLM_TIMEOUT_SECONDS", 60),
         )
 
     def resolved_db_path(self) -> Path:

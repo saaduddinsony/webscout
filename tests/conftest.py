@@ -61,3 +61,96 @@ def products_robot(site, max_pages=3):
             },
         ],
     }
+
+
+# ---- helpers for M4-M6 tests -------------------------------------------------------------
+import json  # noqa: E402
+from http.server import BaseHTTPRequestHandler  # noqa: E402
+
+
+def _serve(handler_cls):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@pytest.fixture
+def mutable_site(tmp_path):
+    """A writable site (tmp dir) so tests can change page content between monitor checks."""
+    root = tmp_path / "www"
+    root.mkdir()
+    (root / "robots.txt").write_text("User-agent: *\nAllow: /\n")
+    handler = functools.partial(_QuietHandler, directory=str(root))
+    server = _serve(handler)
+    yield f"http://127.0.0.1:{server.server_address[1]}", root
+    server.shutdown()
+
+
+@pytest.fixture
+def webhook_sink():
+    """Captures POSTed webhook bodies."""
+    received = []
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            body = self.rfile.read(int(self.headers.get("content-length", 0)))
+            received.append({"path": self.path, "headers": dict(self.headers), "body": json.loads(body)})
+            self.send_response(204)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    server = _serve(H)
+    yield f"http://127.0.0.1:{server.server_address[1]}/hook", received
+    server.shutdown()
+
+
+@pytest.fixture
+def fake_llm():
+    """OpenAI-compatible /v1/chat/completions stub. Set .rules = [(substring_in_user_msg, response_obj)]."""
+
+    class State:
+        rules: list = []
+        requests: list = []
+
+    st = State()
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):
+            req = json.loads(self.rfile.read(int(self.headers.get("content-length", 0))))
+            st.requests.append({"path": self.path, "auth": self.headers.get("authorization"), "body": req})
+            user = req["messages"][-1]["content"]
+            reply = {"selectors": []}
+            for needle, resp in st.rules:
+                if needle in user:
+                    reply = resp
+                    break
+            out = json.dumps({"choices": [{"message": {"role": "assistant", "content": json.dumps(reply)}}]}).encode()
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.send_header("content-length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+
+        def log_message(self, *a):
+            pass
+
+    server = _serve(H)
+    st.base_url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+    yield st
+    server.shutdown()
+
+
+def detail_robot(site):
+    return {
+        "id": "product-detail",
+        "name": "Product detail",
+        "allowed_domains": ["127.0.0.1"],
+        "inputs": {"start_url": f"{site}/desk.html"},
+        "steps": [
+            {"action": "goto", "url": "{{start_url}}"},
+            {"action": "extract_fields", "name": "detail", "fields": {
+                "name": {"selector": "h1.name"}, "sku": {"selector": ".sku"}, "description": {"selector": ".desc"}}},
+        ],
+    }

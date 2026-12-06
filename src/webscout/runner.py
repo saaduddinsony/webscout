@@ -6,7 +6,7 @@ import asyncio
 import os
 import re
 import time
-from typing import Any
+from typing import Any, Awaitable, Callable
 from urllib.parse import urljoin, urlparse
 
 from playwright.async_api import Locator, Page, Route, Request, async_playwright
@@ -83,7 +83,9 @@ def _to_number(s: str | None) -> float | int | None:
 
 
 class _Run:
-    def __init__(self, robot: Robot, inputs: dict[str, str], settings: Settings, policy: Policy, run_id: str):
+    def __init__(self, robot: Robot, inputs: dict[str, str], settings: Settings, policy: Policy, run_id: str,
+                 on_extract: Callable[[Page, int, Any, "_Run"], Awaitable[None]] | None = None):
+        self.on_extract = on_extract
         self.robot = robot
         self.inputs = inputs
         self.settings = settings
@@ -193,7 +195,47 @@ class _Run:
             rows.append(row)
         return rows
 
+    async def count_items(self, page: Page, selector: Selector) -> int:
+        loc = await self.first_present(page, selector)
+        return await loc.count() if loc is not None else 0
+
+    async def load_more(self, page: Page, idx: int, step: ExtractListStep) -> None:
+        """Click a "load more" button until it disappears, stops adding items, or max_pages is reached."""
+        assert step.paginate is not None
+        host = (urlparse(page.url).hostname or "").lower()
+        delay = max(self.settings.min_delay_ms, self.robot.rate_limit_ms)
+        for click_no in range(1, step.paginate.max_pages):
+            if step.limit and await self.count_items(page, step.item_selector) >= step.limit:
+                break
+            btn = await self.first_present(page, step.paginate.next_selector)
+            if btn is None or not await btn.first.is_visible():
+                self.note(idx, "load_more", "button gone; stopping")
+                break
+            before = await self.count_items(page, step.item_selector)
+            await self.policy.limiter.wait(host, delay)  # clicks fetch data too: keep them rate limited
+            await btn.first.click()
+            deadline = time.monotonic() + self.settings.step_timeout_ms / 1000
+            after = before
+            while time.monotonic() < deadline:
+                after = await self.count_items(page, step.item_selector)
+                if after > before:
+                    break
+                await page.wait_for_timeout(150)
+            await self.after_navigation(page)
+            self.note(idx, "load_more", f"click {click_no}: {before} -> {after} items")
+            if after <= before:
+                break
+
     async def do_extract_list(self, page: Page, idx: int, step: ExtractListStep) -> None:
+        if step.paginate and step.paginate.mode == "load_more":
+            await self.load_more(page, idx, step)
+            rows = await self.extract_items(page, step)
+            if step.limit:
+                rows = rows[: step.limit]
+            self.note(idx, "extract_list", f"{len(rows)} items from {page.url}")
+            existing = self.data.get(step.name)
+            self.data[step.name] = (existing or []) + rows if isinstance(existing, list) else rows
+            return
         rows: list[dict[str, Any]] = []
         max_pages = step.paginate.max_pages if step.paginate else 1
         for page_no in range(1, max_pages + 1):
@@ -276,6 +318,8 @@ class _Run:
                 await page.mouse.wheel(0, 4000)
                 await page.wait_for_timeout(step.delay_ms)
             self.note(idx, "scroll", f"{step.times}x")
+        elif isinstance(step, (ExtractListStep, ExtractFieldsStep)) and self.on_extract is not None:
+            await self.on_extract(page, idx, step, self)
         elif isinstance(step, ExtractListStep):
             await self.do_extract_list(page, idx, step)
         elif isinstance(step, ExtractFieldsStep):
@@ -348,3 +392,31 @@ async def run_robot(
         "duration_ms": int((time.monotonic() - run.t0) * 1000),
         "log": run.log,
     }
+
+
+async def inspect_robot(
+    robot: Robot,
+    on_extract: Callable[[Page, int, Any, _Run], Awaitable[None]],
+    inputs: dict[str, str] | None = None,
+    settings: Settings | None = None,
+    robots_cache: RobotsCache | None = None,
+    limiter: RateLimiter | None = None,
+) -> dict[str, Any]:
+    """Run a robot's navigation steps under the same policy, calling on_extract instead of extracting.
+
+    Used by diagnose / repair. Returns status, error and the log.
+    """
+    settings = settings or Settings.from_env()
+    merged = {**robot.inputs, **(inputs or {})}
+    policy = Policy(settings, robot.allowed_domains, robot.rate_limit_ms, robots_cache, limiter)
+    run = _Run(robot, merged, settings, policy, new_run_id(), on_extract=on_extract)
+    status, error = "succeeded", None
+    try:
+        await asyncio.wait_for(run.execute(), timeout=settings.max_run_seconds)
+    except (PolicyError, ChallengeDetected) as e:
+        status, error = "blocked", str(e)
+    except asyncio.TimeoutError:
+        status, error = "failed", f"exceeded {settings.max_run_seconds}s"
+    except Exception as e:
+        status, error = "failed", f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
+    return {"status": status, "error": error, "log": run.log, "pages_visited": run.pages_visited}

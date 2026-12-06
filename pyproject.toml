@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "webscout"
-version = "0.1.0"
+version = "0.2.0"
 description = "Open-source, self-hosted web robots for AI agents: deterministic Playwright runner, recorder, REST API and MCP server."
 readme = "README.md"
 license = "Apache-2.0"
@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]   # MIT
+sheets = ["google-auth>=2.20", "requests>=2.31"]   # Apache-2.0, Apache-2.0
 
 [project.scripts]
 webscout = "webscout.cli:main"
@@ -39,6 +40,9 @@ Issues = "https://github.com/saaduddinsony/webscout/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+webscout = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -146,3 +146,20 @@ def test_rate_limit_applies_between_pages(site, settings):
     res = run(products_robot(site), settings)
     assert res["status"] == "succeeded"
     assert res["duration_ms"] >= 700
+
+
+def test_load_more_button_pagination(site, settings):
+    defn = {"id": "feed", "name": "feed", "allowed_domains": ["127.0.0.1"], "steps": [
+        {"action": "goto", "url": f"{site}/feed.html"},
+        {"action": "extract_list", "name": "posts", "item_selector": ".post", "fields": {"title": {"selector": ".t"}},
+         "paginate": {"next_selector": "#more", "mode": "load_more", "max_pages": 10}},
+    ]}
+    res = run(defn, settings)
+    assert res["status"] == "succeeded", res
+    assert [p["title"] for p in res["data"]["posts"]] == [f"Post {i}" for i in range(1, 10)]  # no duplicates
+    assert any("button gone" in entry["info"] for entry in res["log"])
+    defn["steps"][1]["paginate"]["max_pages"] = 2
+    assert len(run(defn, settings)["data"]["posts"]) == 6
+    defn["steps"][1]["paginate"]["max_pages"] = 10
+    defn["steps"][1]["limit"] = 4
+    assert len(run(defn, settings)["data"]["posts"]) == 4

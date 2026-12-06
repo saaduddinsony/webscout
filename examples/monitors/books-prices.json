@@ -1,0 +1,9 @@
+{
+  "id": "books-prices",
+  "robot_id": "books-toscrape",
+  "interval": "1d",
+  "key_fields": ["url"],
+  "ignore_fields": ["image"],
+  "webhook_url": "https://example.invalid/your-webhook",
+  "notify_on": "changes"
+}

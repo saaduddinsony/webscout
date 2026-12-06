@@ -31,9 +31,15 @@ class FieldSpec(_Strict):
 
 
 class Paginate(_Strict):
+    """next_selector is the "next page" link, or the "load more" button when mode is load_more.
+
+    load_more clicks the button up to max_pages - 1 times (until it disappears or stops adding items)
+    and extracts the items once at the end, so rows are not duplicated.
+    """
+
     next_selector: Selector
     max_pages: int = Field(default=5, ge=1, le=1000)
-    mode: Literal["auto", "href", "click"] = "auto"
+    mode: Literal["auto", "href", "click", "load_more"] = "auto"
 
 
 class GotoStep(_Strict):
@@ -180,3 +186,73 @@ class Robot(_Strict):
 
 def robot_json_schema() -> dict[str, Any]:
     return Robot.model_json_schema()
+
+
+INTERVAL_RE = re.compile(r"^(\d+)\s*([smhd]?)$")
+
+
+def parse_interval(value: int | str) -> int:
+    """Seconds from 300, "300", "15m", "2h" or "1d"."""
+    if isinstance(value, int):
+        return value
+    m = INTERVAL_RE.match(str(value).strip().lower())
+    if not m:
+        raise ValueError(f"invalid interval {value!r}; use seconds or e.g. 15m, 2h, 1d")
+    return int(m.group(1)) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[m.group(2)]
+
+
+class MonitorSpec(_Strict):
+    id: str | None = None
+    robot_id: str
+    name: str | None = None
+    interval: int | str = Field(default="1h", description="Seconds, or 15m / 2h / 1d.")
+    inputs: dict[str, str] = Field(default_factory=dict)
+    key_fields: list[str] = Field(
+        default_factory=list,
+        description="Fields that identify a row (e.g. ['url']). With keys, edits show up as 'changed'; "
+        "without, a row is matched by all its values.",
+    )
+    datasets: list[str] | None = Field(default=None, description="Only watch these datasets (default: all).")
+    ignore_fields: list[str] = Field(default_factory=list, description="Fields excluded from comparison.")
+    webhook_url: str | None = None
+    email_to: list[str] = Field(default_factory=list)
+    notify_on: Literal["changes", "always", "never"] = "changes"
+    enabled: bool = True
+
+    @field_validator("id")
+    @classmethod
+    def _valid_id(cls, v: str | None) -> str | None:
+        if v is not None and not ROBOT_ID_RE.match(v):
+            raise ValueError("id must be lowercase letters, digits, '-' or '_' (max 64 chars)")
+        return v
+
+    @field_validator("webhook_url")
+    @classmethod
+    def _http_only(cls, v: str | None) -> str | None:
+        if v and urlparse(v).scheme not in ("http", "https"):
+            raise ValueError("webhook_url must be http(s)")
+        return v
+
+    def interval_seconds(self) -> int:
+        return parse_interval(self.interval)
+
+
+class Workflow(_Strict):
+    """List-to-detail: run source_robot, take url_field from each row, run detail_robot once per URL."""
+
+    id: str
+    name: str
+    source_robot: str
+    source_inputs: dict[str, str] = Field(default_factory=dict)
+    source_dataset: str | None = Field(default=None, description="Dataset holding the links (default: first list).")
+    url_field: str = "url"
+    detail_robot: str
+    detail_input: str = Field(default="start_url", description="Input name the URL is passed as.")
+    limit: int = Field(default=50, ge=1, le=10000)
+
+    @field_validator("id")
+    @classmethod
+    def _valid_id(cls, v: str) -> str:
+        if not ROBOT_ID_RE.match(v):
+            raise ValueError("id must be lowercase letters, digits, '-' or '_' (max 64 chars)")
+        return v

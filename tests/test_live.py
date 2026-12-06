@@ -41,3 +41,41 @@ def test_books_toscrape_suggest(settings):
     res = asyncio.run(suggest("https://books.toscrape.com/catalogue/page-1.html", settings))
     assert res["items_on_page"] == 20
     assert res["robot"]["steps"][1]["paginate"]["next_selector"]
+
+
+def _load(name):
+    return json.loads((EXAMPLES / name).read_text())
+
+
+def _service(settings):
+    from webscout.service import Webscout
+
+    settings.min_delay_ms = 1000
+    ws = Webscout(settings)
+    one_page = _load("books-toscrape.json")
+    one_page["steps"][1]["paginate"]["max_pages"] = 1
+    ws.create_robot(one_page)
+    ws.create_robot(_load("books-toscrape-detail.json"))
+    return ws
+
+
+def test_books_toscrape_bulk_two_pages(settings):
+    ws = _service(settings)
+    csv_text = (EXAMPLES.parent / "bulk" / "books-pages.csv").read_text()
+    res = asyncio.run(ws.bulk_run("books-toscrape", csv_text=csv_text, wait=True))
+    assert res["status"] == "succeeded", res
+    books = res["results"]["datasets"]["books"]
+    assert len(books) == 40 and books[20]["_input_row"] == 1
+
+
+def test_books_toscrape_list_to_detail_workflow(settings):
+    ws = _service(settings)
+    wf = json.loads((EXAMPLES.parent / "workflows" / "books-list-to-detail.json").read_text())
+    wf["limit"] = 3
+    ws.create_workflow(wf)
+    res = asyncio.run(ws.run_workflow("books-list-to-detail", wait=True))
+    assert res["status"] == "succeeded", res
+    items = res["results"]["datasets"]["items"]
+    assert len(items) == 3
+    assert all(len(i["upc"]) == 16 for i in items)
+    assert items[0]["title"] == "A Light in the Attic" and items[0]["category"] == "Poetry"

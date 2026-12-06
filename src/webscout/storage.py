@@ -30,6 +30,52 @@ CREATE TABLE IF NOT EXISTS runs (
     finished_at TEXT
 );
 CREATE INDEX IF NOT EXISTS runs_robot_idx ON runs(robot_id, started_at);
+CREATE TABLE IF NOT EXISTS monitors (
+    id TEXT PRIMARY KEY,
+    robot_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    config TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    interval_seconds INTEGER NOT NULL,
+    next_run_at REAL NOT NULL,
+    last_run_at TEXT,
+    last_run_id TEXT,
+    last_status TEXT,
+    last_error TEXT,
+    snapshot TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    monitor_id TEXT NOT NULL,
+    run_id TEXT NOT NULL,
+    detected_at TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    diff TEXT NOT NULL,
+    alerts TEXT
+);
+CREATE INDEX IF NOT EXISTS changes_monitor_idx ON changes(monitor_id, id);
+CREATE TABLE IF NOT EXISTS batches (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    total INTEGER NOT NULL DEFAULT 0,
+    done INTEGER NOT NULL DEFAULT 0,
+    failed INTEGER NOT NULL DEFAULT 0,
+    results TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+);
+CREATE TABLE IF NOT EXISTS workflows (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    definition TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 """
 
 
@@ -46,6 +92,9 @@ class Storage:
         self.path = str(path)
         with self._conn() as c:
             c.executescript(SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(runs)").fetchall()}
+            if "batch_id" not in cols:
+                c.execute("ALTER TABLE runs ADD COLUMN batch_id TEXT")
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30)
@@ -90,11 +139,11 @@ class Storage:
         }
 
     # runs
-    def create_run(self, run_id: str, robot_id: str, inputs: dict[str, str]) -> None:
+    def create_run(self, run_id: str, robot_id: str, inputs: dict[str, str], batch_id: str | None = None) -> None:
         with self._conn() as c:
             c.execute(
-                "INSERT INTO runs (id, robot_id, status, inputs, started_at) VALUES (?,?,?,?,?)",
-                (run_id, robot_id, "running", json.dumps(inputs), now_iso()),
+                "INSERT INTO runs (id, robot_id, status, inputs, started_at, batch_id) VALUES (?,?,?,?,?,?)",
+                (run_id, robot_id, "running", json.dumps(inputs), now_iso(), batch_id),
             )
 
     def finish_run(self, run_id: str, result: dict[str, Any]) -> None:
@@ -150,3 +199,170 @@ class Storage:
             out["data"] = json.loads(row["data"]) if row["data"] else {}
             out["log"] = json.loads(row["log"]) if row["log"] else []
         return out
+
+
+    # monitors
+    def save_monitor(self, m: dict[str, Any]) -> None:
+        ts = now_iso()
+        with self._conn() as c:
+            c.execute(
+                """INSERT INTO monitors (id, robot_id, name, config, enabled, interval_seconds, next_run_at,
+                   created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET robot_id=excluded.robot_id, name=excluded.name,
+                   config=excluded.config, enabled=excluded.enabled, interval_seconds=excluded.interval_seconds,
+                   next_run_at=excluded.next_run_at, updated_at=excluded.updated_at""",
+                (m["id"], m["robot_id"], m["name"], json.dumps(m["config"]), int(m["enabled"]),
+                 m["interval_seconds"], m["next_run_at"], ts, ts),
+            )
+
+    def get_monitor(self, monitor_id: str) -> dict[str, Any] | None:
+        with self._conn() as c:
+            row = c.execute("SELECT * FROM monitors WHERE id=?", (monitor_id,)).fetchone()
+        return self._monitor_row(row) if row else None
+
+    def list_monitors(self) -> list[dict[str, Any]]:
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM monitors ORDER BY id").fetchall()
+        return [self._monitor_row(r) for r in rows]
+
+    def delete_monitor(self, monitor_id: str) -> bool:
+        with self._conn() as c:
+            cur = c.execute("DELETE FROM monitors WHERE id=?", (monitor_id,))
+            c.execute("DELETE FROM changes WHERE monitor_id=?", (monitor_id,))
+        return cur.rowcount > 0
+
+    def claim_due_monitors(self, now: float) -> list[str]:
+        """Atomically push next_run_at forward for due monitors; returns the ids this caller claimed."""
+        claimed = []
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT id, next_run_at, interval_seconds FROM monitors WHERE enabled=1 AND next_run_at<=?", (now,)
+            ).fetchall()
+            for r in rows:
+                cur = c.execute(
+                    "UPDATE monitors SET next_run_at=? WHERE id=? AND next_run_at=?",
+                    (now + r["interval_seconds"], r["id"], r["next_run_at"]),
+                )
+                if cur.rowcount == 1:
+                    claimed.append(r["id"])
+        return claimed
+
+    def update_monitor_after_check(self, monitor_id: str, run_id: str, status: str, error: str | None,
+                                   snapshot: dict[str, Any] | None) -> None:
+        with self._conn() as c:
+            if snapshot is None:
+                c.execute(
+                    "UPDATE monitors SET last_run_at=?, last_run_id=?, last_status=?, last_error=? WHERE id=?",
+                    (now_iso(), run_id, status, error, monitor_id),
+                )
+            else:
+                c.execute(
+                    """UPDATE monitors SET last_run_at=?, last_run_id=?, last_status=?, last_error=?, snapshot=?
+                       WHERE id=?""",
+                    (now_iso(), run_id, status, error, json.dumps(snapshot), monitor_id),
+                )
+
+    @staticmethod
+    def _monitor_row(row: sqlite3.Row) -> dict[str, Any]:
+        return {
+            "id": row["id"],
+            "robot_id": row["robot_id"],
+            "name": row["name"],
+            "config": json.loads(row["config"]),
+            "enabled": bool(row["enabled"]),
+            "interval_seconds": row["interval_seconds"],
+            "next_run_at": row["next_run_at"],
+            "last_run_at": row["last_run_at"],
+            "last_run_id": row["last_run_id"],
+            "last_status": row["last_status"],
+            "last_error": row["last_error"],
+            "has_baseline": row["snapshot"] is not None,
+            "_snapshot": json.loads(row["snapshot"]) if row["snapshot"] else None,
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def add_change(self, monitor_id: str, run_id: str, summary: str, diff: dict[str, Any]) -> int:
+        with self._conn() as c:
+            cur = c.execute(
+                "INSERT INTO changes (monitor_id, run_id, detected_at, summary, diff) VALUES (?,?,?,?,?)",
+                (monitor_id, run_id, now_iso(), summary, json.dumps(diff)),
+            )
+            return int(cur.lastrowid)
+
+    def set_change_alerts(self, change_id: int, alerts: list[dict[str, Any]]) -> None:
+        with self._conn() as c:
+            c.execute("UPDATE changes SET alerts=? WHERE id=?", (json.dumps(alerts), change_id))
+
+    def list_changes(self, monitor_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT * FROM changes WHERE monitor_id=? ORDER BY id DESC LIMIT ?", (monitor_id, limit)
+            ).fetchall()
+        return [
+            {
+                "change_id": r["id"],
+                "monitor_id": r["monitor_id"],
+                "run_id": r["run_id"],
+                "detected_at": r["detected_at"],
+                "summary": r["summary"],
+                "diff": json.loads(r["diff"]),
+                "alerts": json.loads(r["alerts"]) if r["alerts"] else [],
+            }
+            for r in rows
+        ]
+
+    # batches (bulk runs and workflow runs)
+    def create_batch(self, batch_id: str, kind: str, ref_id: str, total: int) -> None:
+        with self._conn() as c:
+            c.execute(
+                "INSERT INTO batches (id, kind, ref_id, status, total, created_at) VALUES (?,?,?,?,?,?)",
+                (batch_id, kind, ref_id, "running", total, now_iso()),
+            )
+
+    def update_batch(self, batch_id: str, **fields: Any) -> None:
+        if not fields:
+            return
+        if "results" in fields:
+            fields["results"] = json.dumps(fields["results"])
+        cols = ", ".join(f"{k}=?" for k in fields)
+        with self._conn() as c:
+            c.execute(f"UPDATE batches SET {cols} WHERE id=?", (*fields.values(), batch_id))
+
+    def get_batch(self, batch_id: str, include_results: bool = True) -> dict[str, Any] | None:
+        with self._conn() as c:
+            r = c.execute("SELECT * FROM batches WHERE id=?", (batch_id,)).fetchone()
+        if not r:
+            return None
+        out = {k: r[k] for k in ("id", "kind", "ref_id", "status", "total", "done", "failed", "error",
+                                 "created_at", "finished_at")}
+        out["batch_id"] = out.pop("id")
+        if include_results:
+            out["results"] = json.loads(r["results"]) if r["results"] else None
+        return out
+
+    # workflows
+    def save_workflow(self, wid: str, name: str, definition: dict[str, Any]) -> None:
+        ts = now_iso()
+        with self._conn() as c:
+            c.execute(
+                """INSERT INTO workflows (id, name, definition, created_at, updated_at) VALUES (?,?,?,?,?)
+                   ON CONFLICT(id) DO UPDATE SET name=excluded.name, definition=excluded.definition,
+                   updated_at=excluded.updated_at""",
+                (wid, name, json.dumps(definition), ts, ts),
+            )
+
+    def get_workflow(self, wid: str) -> dict[str, Any] | None:
+        with self._conn() as c:
+            r = c.execute("SELECT * FROM workflows WHERE id=?", (wid,)).fetchone()
+        return self._robot_row(r) if r else None
+
+    def list_workflows(self) -> list[dict[str, Any]]:
+        with self._conn() as c:
+            rows = c.execute("SELECT * FROM workflows ORDER BY id").fetchall()
+        return [self._robot_row(r) for r in rows]
+
+    def delete_workflow(self, wid: str) -> bool:
+        with self._conn() as c:
+            cur = c.execute("DELETE FROM workflows WHERE id=?", (wid,))
+        return cur.rowcount > 0

@@ -9,7 +9,11 @@ then run it in a real headless browser to get clean structured data. Use it from
 or any MCP client (Claude, Cursor, and similar agent hosts).
 
 - **Deterministic.** Robots are plain steps and selectors. No LLM at run time, so runs are fast and repeatable, with no token bill.
-- **Agent-native.** A stdio MCP server exposes list, create, run, results, and suggest as tools.
+- **Agent-native.** A stdio MCP server exposes 23 tools: robots, runs, monitors, bulk runs, workflows, export, and repair.
+- **Watches for you.** Scheduled monitors diff each run row by row and send signed webhooks (or email, if you configure SMTP).
+- **Scales out.** Bulk runs from a CSV, list-to-detail workflows, and CSV, JSON, or Google Sheets export.
+- **LLM optional.** Bring a local model or your own key to name fields and repair broken selectors. Off by default, and every proposal is checked against the live page.
+- **Local web UI** at `/ui` for running robots, building them, and managing monitors, bulk runs, and workflows.
 - **Polite by default.** Domain allowlist, robots.txt, per-host rate limiting, and an honest User-Agent. No CAPTCHA solving, no stealth.
 - **Yours.** Runs on your machine with SQLite storage. Apache-2.0 licensed, with Apache, MIT, and BSD dependencies only.
 
@@ -64,7 +68,73 @@ Recorded password fields are replaced with `WEBSCOUT_SECRET_*` environment varia
 ```
 
 Steps: `goto`, `click`, `fill`, `press`, `select`, `wait`, `scroll`, `extract_list`, `extract_fields`, `screenshot`.
-Selectors accept a list of fallbacks. Full reference: [docs/robot-format.md](docs/robot-format.md).
+Selectors accept a list of fallbacks. Pagination follows "next" links or clicks a **Load more** button (`"mode": "load_more"`). Full reference: [docs/robot-format.md](docs/robot-format.md).
+
+## Monitors (M4)
+
+A monitor runs a robot on a schedule, compares the rows with the previous run, and alerts you when something changes.
+
+```json
+{"id": "books-prices", "robot_id": "books-toscrape", "interval": "1d",
+ "key_fields": ["url"], "ignore_fields": ["image"],
+ "webhook_url": "https://hooks.example/webscout", "notify_on": "changes"}
+```
+
+- **Row-level diff.** With `key_fields`, rows are matched by key and reported as added, removed, or changed (with before and after values per field). Without keys, whole rows are compared.
+- **Intervals** like `"15m"`, `"2h"`, or `"1d"`, or plain seconds. The minimum is `WEBSCOUT_MIN_MONITOR_INTERVAL_SECONDS` (60).
+- The **first check stores a baseline** and sends nothing. `notify_on` is `changes` (the default), `always`, or `never`.
+- **Webhooks** POST JSON (`event`, `monitor_id`, `summary`, `counts`, `changes`, `run_id`, `detected_at`). When `WEBSCOUT_WEBHOOK_SECRET` is set, the body is signed with `X-Webscout-Signature: sha256=<HMAC-SHA256 of the raw body>`.
+- **Email** is off by default. It only sends when `WEBSCOUT_EMAIL_ALERTS=true` and the SMTP variables are set.
+- **The scheduler** runs inside `webscout serve` (disable it with `--no-scheduler` or `WEBSCOUT_SCHEDULER=false`) or on its own with `webscout scheduler`. A failed run is recorded and retried at the next interval; it never counts as "everything was removed".
+
+```bash
+webscout check books-prices        # run one check now
+```
+
+## Bulk runs, workflows, and export (M5)
+
+**Bulk runs** take a CSV with one row per run. Columns become robot inputs, and a `url` column fills `start_url`.
+Rows from every run are merged, and each row gets an `_input_row` index. Rows share the global concurrency limit (`WEBSCOUT_MAX_CONCURRENCY`) and the per-host rate limiter, so a bulk run never hits a host faster than a single robot would.
+
+```bash
+webscout bulk books-toscrape examples/bulk/books-pages.csv --out all-books.csv
+```
+
+**Workflows** feed a list robot into a detail robot: each `url` from the list becomes the detail robot's `start_url`, and the detail fields are merged into the list row.
+
+```json
+{"id": "books-list-to-detail", "source_robot": "books-toscrape", "source_dataset": "books",
+ "url_field": "url", "detail_robot": "books-toscrape-detail", "detail_input": "start_url", "limit": 5}
+```
+
+```bash
+webscout workflow books-list-to-detail --out books-with-upc.csv
+```
+
+**Export** any run or batch as CSV or JSON (`GET /runs/{id}/export?format=csv`). For **Google Sheets**, install `pip install -e ".[sheets]"`,
+set `WEBSCOUT_GOOGLE_SERVICE_ACCOUNT_JSON` to the key file path (or its JSON), and share the spreadsheet with the service account's email.
+Rows are appended with the Sheets API.
+
+## LLM helpers and repair (M6, optional)
+
+Off unless you set `WEBSCOUT_LLM_ENABLED=true`, `WEBSCOUT_LLM_BASE_URL`, and `WEBSCOUT_LLM_MODEL`. It works with any OpenAI-compatible
+`/chat/completions` endpoint: Ollama (`http://localhost:11434/v1`), llama.cpp, vLLM, LM Studio, or a hosted API with your own `WEBSCOUT_LLM_API_KEY`.
+Runs never use the LLM.
+
+- `suggest` with `llm_names` renames generic fields (`text_1`, `link`) to meaningful snake_case names.
+- `diagnose` checks every selector of a robot against the live page. No LLM needed.
+- `repair` proposes new selectors for broken ones, using the built-in heuristics and, if enabled, the LLM. **Every candidate is verified on the page**, and a list selector must match at least 2 items. A fix is prepended, so the old selectors stay as fallbacks. With `apply`, the patched robot is saved.
+
+```bash
+webscout diagnose books-toscrape
+webscout repair books-toscrape --apply
+```
+
+## Web UI
+
+`webscout serve` also serves a small local UI at <http://127.0.0.1:8787/ui>. Paste your API token under Settings.
+The UI covers robots (run, download CSV or JSON, diagnose, repair), new robot (suggest and edit JSON), monitors, bulk runs, workflows, and status.
+It is one static file with no external scripts and a strict Content-Security-Policy.
 
 ## MCP (for AI agents)
 
@@ -83,9 +153,16 @@ Selectors accept a list of fallbacks. Full reference: [docs/robot-format.md](doc
 }
 ```
 
-Tools: `webscout_list_robots`, `webscout_get_robot`, `webscout_create_robot`, `webscout_robot_schema`,
-`webscout_run_robot`, `webscout_get_results`, `webscout_list_runs`, `webscout_suggest_robot`.
+| Group | Tools |
+|---|---|
+| Robots and runs | `webscout_list_robots`, `webscout_get_robot`, `webscout_create_robot`, `webscout_robot_schema`, `webscout_run_robot`, `webscout_get_results`, `webscout_list_runs`, `webscout_suggest_robot` |
+| Monitors | `webscout_create_monitor`, `webscout_list_monitors`, `webscout_update_monitor`, `webscout_delete_monitor`, `webscout_check_monitor`, `webscout_monitor_changes` |
+| Bulk and workflows | `webscout_bulk_run`, `webscout_get_batch`, `webscout_create_workflow`, `webscout_list_workflows`, `webscout_run_workflow` |
+| Export | `webscout_export` (writes CSV or JSON under `$WEBSCOUT_HOME/exports/`), `webscout_export_to_sheets` |
+| Repair | `webscout_diagnose_robot`, `webscout_repair_robot` |
+
 Typical agent flow: `suggest_robot(url)`, review the draft, `create_robot`, `run_robot`, then `get_results`.
+The MCP server does not run the scheduler. Run `webscout serve` or `webscout scheduler` for that, or call `check_monitor` on demand.
 
 ## REST API
 
@@ -105,6 +182,24 @@ WEBSCOUT_API_TOKEN=change-me webscout serve            # http://127.0.0.1:8787, 
 | POST | `/suggest` | `{"url": ...}` returns a draft robot and preview |
 | POST | `/convert/codegen` | `{"script": ...}` returns robot JSON |
 | GET | `/schema/robot` | JSON Schema |
+| GET | `/runs/{id}/export` | `?format=csv\|json&dataset=` |
+| POST | `/runs/{id}/sheets` | `{"spreadsheet_id", "sheet", "dataset", "header"}` |
+| GET / POST | `/monitors` | list / create |
+| GET / PATCH / DELETE | `/monitors/{id}` | PATCH e.g. `{"enabled": false}` |
+| POST | `/monitors/{id}/check` | check now |
+| GET | `/monitors/{id}/changes` | change history |
+| POST | `/robots/{id}/bulk` | `{"csv": "url\n…"}` or `{"rows": [...]}`, plus `"wait"` |
+| GET | `/batches/{id}` and `/batches/{id}/export` | bulk or workflow results |
+| POST | `/batches/{id}/sheets` | |
+| GET / POST | `/workflows` | list / create |
+| GET / DELETE | `/workflows/{id}` | |
+| POST | `/workflows/{id}/runs` | `{"wait": true}` |
+| POST | `/robots/{id}/diagnose` | `{"inputs": {...}}` |
+| POST | `/robots/{id}/repair` | `{"inputs": {...}, "apply": false}` |
+| GET | `/status` | what is enabled |
+| GET | `/ui` | web UI |
+
+Features that are not configured (LLM, Sheets) return `409` with the variable you need to set.
 
 When `WEBSCOUT_API_TOKEN` is set, every route except `/health` needs `Authorization: Bearer <token>`.
 
@@ -127,7 +222,7 @@ Only automate sites and accounts you are allowed to.
 
 | Variable | Default | |
 |---|---|---|
-| `WEBSCOUT_HOME` | `~/.webscout` | database and screenshots |
+| `WEBSCOUT_HOME` | `~/.webscout` | database, screenshots, and MCP exports |
 | `WEBSCOUT_DB` | `$WEBSCOUT_HOME/webscout.db` | |
 | `WEBSCOUT_ALLOWED_DOMAINS` | (none) | comma-separated global allowlist |
 | `WEBSCOUT_MIN_DELAY_MS` | `1000` | |
@@ -139,6 +234,16 @@ Only automate sites and accounts you are allowed to.
 | `WEBSCOUT_API_TOKEN` | (none) | bearer token for the REST API |
 | `WEBSCOUT_USER_AGENT` | `WebscoutBot/0.1 (+…)` | keep it honest |
 | `WEBSCOUT_SECRET_*` | | values for `fill.value_env` |
+| `WEBSCOUT_SCHEDULER` | `true` | run monitors inside `webscout serve` |
+| `WEBSCOUT_SCHEDULER_TICK_SECONDS` | `15` | |
+| `WEBSCOUT_MIN_MONITOR_INTERVAL_SECONDS` | `60` | |
+| `WEBSCOUT_WEBHOOK_SECRET` | (none) | HMAC key for `X-Webscout-Signature` |
+| `WEBSCOUT_EMAIL_ALERTS` | `false` | email needs this **and** the SMTP settings |
+| `WEBSCOUT_SMTP_HOST` / `_PORT` / `_USER` / `_PASSWORD` / `_FROM` / `_STARTTLS` | – / `587` / – / – / – / `true` | |
+| `WEBSCOUT_MAX_BULK_ROWS` | `1000` | |
+| `WEBSCOUT_GOOGLE_SERVICE_ACCOUNT_JSON` | (none) | path to (or contents of) a service-account key; needs the `sheets` extra |
+| `WEBSCOUT_LLM_ENABLED` | `false` | |
+| `WEBSCOUT_LLM_BASE_URL` / `_MODEL` / `_API_KEY` / `_TIMEOUT_SECONDS` | – / – / – / `60` | OpenAI-compatible endpoint |
 
 ## Tests
 
@@ -154,9 +259,10 @@ WEBSCOUT_LIVE_TESTS=1 python -m pytest -q   # adds books.toscrape.com (a scrapin
 - [x] **M1** Deterministic runner, JSON robots, SQLite
 - [x] **M2** Recorder (codegen conversion) and headless suggest
 - [x] **M3** REST API and MCP server
-- [ ] **M4** Scheduled monitors, row-level diffs, webhook and email alerts
-- [ ] **M5** Bulk runs from CSV, deep-scrape workflows (list robot feeds detail robot), CSV/JSON/Google Sheets export
-- [ ] **M6** Optional LLM helpers (local model or your own key) for schema naming and selector repair, plus a small web UI
+- [x] **M4** Scheduled monitors, row-level diffs, webhook and email alerts
+- [x] **M5** Bulk runs from CSV, deep-scrape workflows (list robot feeds detail robot), CSV/JSON/Google Sheets export, "load more" pagination
+- [x] **M6** Optional LLM helpers (local model or your own key) for field naming and selector repair, plus a small web UI
+- [ ] Next: infinite-scroll detection, per-field diff thresholds, multi-user auth for the UI, Docker image
 
 ## License
 

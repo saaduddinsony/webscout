@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Webscout</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --text:#e6e8ee; --muted:#9aa3b2; --accent:#5b8cff; --ok:#3fb27f; --bad:#e5534b; --warn:#d4a72c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; border-bottom:1px solid var(--line); background:var(--panel); position:sticky; top:0; z-index:2; }
+  header h1 { font-size:16px; margin:0; letter-spacing:.3px; }
+  nav button { background:none; border:0; color:var(--muted); padding:6px 10px; cursor:pointer; border-radius:6px; font:inherit; }
+  nav button.active, nav button:hover { color:var(--text); background:#222733; }
+  #status { margin-left:auto; color:var(--muted); font-size:12px; }
+  main { padding:20px; max-width:1200px; margin:0 auto; }
+  section { display:none; } section.active { display:block; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  h2 { font-size:15px; margin:0 0 12px; }
+  label { display:block; color:var(--muted); font-size:12px; margin:8px 0 4px; }
+  input, textarea, select { width:100%; background:#0c0e12; color:var(--text); border:1px solid var(--line); border-radius:6px; padding:8px; font:13px ui-monospace,SFMono-Regular,Menlo,monospace; }
+  textarea { min-height:120px; resize:vertical; }
+  button.primary, button.ghost { border-radius:6px; padding:7px 12px; cursor:pointer; font:inherit; margin:8px 6px 0 0; }
+  button.primary { background:var(--accent); color:#fff; border:0; }
+  button.ghost { background:none; color:var(--text); border:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; max-width:340px; overflow:hidden; text-overflow:ellipsis; }
+  th { color:var(--muted); font-weight:500; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:12px; border:1px solid var(--line); }
+  .succeeded,.ok { color:var(--ok); } .failed,.blocked { color:var(--bad); } .running,.partial { color:var(--warn); }
+  pre { background:#0c0e12; border:1px solid var(--line); border-radius:6px; padding:10px; overflow:auto; max-height:420px; font-size:12px; }
+  .muted { color:var(--muted); } .scroll { overflow:auto; max-height:520px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Webscout</h1>
+  <nav id="tabs">
+    <button data-tab="robots" class="active">Robots</button>
+    <button data-tab="new">New robot</button>
+    <button data-tab="monitors">Monitors</button>
+    <button data-tab="bulk">Bulk</button>
+    <button data-tab="workflows">Workflows</button>
+    <button data-tab="settings">Settings</button>
+  </nav>
+  <span id="status"></span>
+</header>
+<main>
+  <section id="robots" class="active">
+    <div class="card"><h2>Robots</h2><div id="robot-list" class="muted">Loading…</div></div>
+    <div class="card" id="run-card" hidden>
+      <h2 id="run-title">Run</h2>
+      <label>Inputs (JSON)</label><textarea id="run-inputs" style="min-height:60px"></textarea>
+      <button class="primary" id="run-btn">Run now</button>
+      <button class="ghost" id="diag-btn">Diagnose selectors</button>
+      <button class="ghost" id="repair-btn">Suggest repairs</button>
+      <button class="ghost" id="def-btn">Show definition</button>
+      <div id="run-out"></div>
+    </div>
+  </section>
+
+  <section id="new">
+    <div class="card">
+      <h2>Suggest a robot from a list page</h2>
+      <p class="muted">Loads the page headless (allowlist and robots.txt still apply), finds the main repeating list and proposes fields and pagination.</p>
+      <label>URL</label><input id="sug-url" placeholder="https://books.toscrape.com/catalogue/page-1.html">
+      <label><input type="checkbox" id="sug-llm" style="width:auto"> Ask the configured LLM for better field names</label>
+      <button class="primary" id="sug-btn">Suggest</button>
+      <div id="sug-out"></div>
+    </div>
+    <div class="card">
+      <h2>Robot JSON</h2>
+      <textarea id="robot-json" style="min-height:260px" placeholder='{"id": "...", "name": "...", "steps": [...]}'></textarea>
+      <button class="primary" id="save-robot">Save robot</button>
+      <div id="save-out" class="muted"></div>
+    </div>
+  </section>
+
+  <section id="monitors">
+    <div class="card"><h2>Monitors</h2><div id="mon-list" class="muted">Loading…</div></div>
+    <div class="card">
+      <h2>New monitor</h2>
+      <div class="row">
+        <div><label>Robot</label><select id="mon-robot"></select></div>
+        <div><label>Interval (e.g. 15m, 1h, 1d)</label><input id="mon-interval" value="1h"></div>
+        <div><label>Key fields (comma separated, e.g. url)</label><input id="mon-keys" placeholder="url"></div>
+        <div><label>Webhook URL (optional)</label><input id="mon-webhook" placeholder="https://…"></div>
+        <div><label>Email to (optional, needs SMTP config)</label><input id="mon-email" placeholder="you@example.com"></div>
+        <div><label>Inputs (JSON, optional)</label><input id="mon-inputs" placeholder="{}"></div>
+      </div>
+      <button class="primary" id="mon-create">Create monitor</button>
+      <div id="mon-out"></div>
+    </div>
+  </section>
+
+  <section id="bulk">
+    <div class="card">
+      <h2>Bulk run</h2>
+      <p class="muted">One run per CSV row. Column names are robot inputs; a <code>url</code> column feeds <code>start_url</code>. Rate limits and robots.txt apply to every run.</p>
+      <label>Robot</label><select id="bulk-robot"></select>
+      <label>CSV</label><textarea id="bulk-csv" placeholder="url&#10;https://books.toscrape.com/catalogue/page-1.html&#10;https://books.toscrape.com/catalogue/page-2.html"></textarea>
+      <button class="primary" id="bulk-btn">Start bulk run</button>
+      <div id="bulk-out"></div>
+    </div>
+  </section>
+
+  <section id="workflows">
+    <div class="card"><h2>Workflows (list → detail)</h2><div id="wf-list" class="muted">Loading…</div></div>
+    <div class="card">
+      <h2>New workflow</h2>
+      <textarea id="wf-json" style="min-height:160px">{
+  "id": "books-with-details",
+  "name": "Books with detail pages",
+  "source_robot": "books-toscrape",
+  "url_field": "url",
+  "detail_robot": "book-detail",
+  "detail_input": "start_url",
+  "limit": 5
+}</textarea>
+      <button class="primary" id="wf-save">Save workflow</button>
+      <div id="wf-out"></div>
+    </div>
+  </section>
+
+  <section id="settings">
+    <div class="card">
+      <h2>API token</h2>
+      <p class="muted">Only needed when the server has <code>WEBSCOUT_API_TOKEN</code> set. Kept in this browser's localStorage.</p>
+      <input id="token" type="password" placeholder="token">
+      <button class="primary" id="token-save">Save</button>
+    </div>
+    <div class="card"><h2>Server status</h2><pre id="status-json"></pre></div>
+  </section>
+</main>
+<script>
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const show = v => (v !== null && typeof v === "object") ? JSON.stringify(v) : (v ?? "");
+let current = null;
+
+async function api(path, opts = {}) {
+  const headers = {"Content-Type": "application/json"};
+  const t = localStorage.getItem("webscout_token");
+  if (t) headers.Authorization = "Bearer " + t;
+  const res = await fetch(path, {...opts, headers: {...headers, ...(opts.headers || {})}});
+  if (res.status === 204) return null;
+  const ct = res.headers.get("content-type") || "";
+  const body = ct.includes("json") ? await res.json() : await res.text();
+  if (!res.ok) throw new Error(typeof body === "string" ? body : (typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail || body)));
+  return body;
+}
+const post = (p, b) => api(p, {method: "POST", body: JSON.stringify(b || {})});
+
+function table(rows, max = 200) {
+  if (!rows || !rows.length) return '<p class="muted">No rows.</p>';
+  const cols = [...new Set(rows.flatMap(r => Object.keys(r)))];
+  return `<div class="scroll"><table><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>` +
+    rows.slice(0, max).map(r => `<tr>${cols.map(c => `<td title="${esc(show(r[c]))}">${esc(show(r[c]))}</td>`).join("")}</tr>`).join("") +
+    `</tbody></table></div>` + (rows.length > max ? `<p class="muted">Showing ${max} of ${rows.length}.</p>` : "");
+}
+function datasets(data) {
+  return Object.entries(data || {}).filter(([k]) => !k.startsWith("_")).map(([k, v]) =>
+    `<h2 style="margin-top:14px">${esc(k)} <span class="muted">(${Array.isArray(v) ? v.length + " rows" : "object"})</span></h2>` + table(Array.isArray(v) ? v : [v])).join("");
+}
+function err(el, e) { el.innerHTML = `<p class="failed">${esc(e.message || e)}</p>`; }
+async function download(path, name) {
+  const t = localStorage.getItem("webscout_token");
+  const res = await fetch(path, {headers: t ? {Authorization: "Bearer " + t} : {}});
+  if (!res.ok) { alert(await res.text()); return; }
+  const url = URL.createObjectURL(await res.blob());
+  const a = Object.assign(document.createElement("a"), {href: url, download: name});
+  a.click(); URL.revokeObjectURL(url);
+}
+
+document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("active", x === b));
+  document.querySelectorAll("main section").forEach(s => s.classList.toggle("active", s.id === b.dataset.tab));
+  ({robots: loadRobots, monitors: loadMonitors, workflows: loadWorkflows, settings: loadStatus, bulk: fillRobotSelects})[b.dataset.tab]?.();
+});
+
+let robotsCache = [];
+async function fillRobotSelects() {
+  robotsCache = await api("/robots");
+  for (const id of ["#mon-robot", "#bulk-robot"]) $(id).innerHTML = robotsCache.map(r => `<option value="${esc(r.id)}">${esc(r.id)}</option>`).join("");
+}
+async function loadRobots() {
+  try {
+    await fillRobotSelects();
+    $("#robot-list").innerHTML = robotsCache.length ? `<table><thead><tr><th>ID</th><th>Name</th><th>Domains</th><th></th></tr></thead><tbody>` +
+      robotsCache.map(r => `<tr><td>${esc(r.id)}</td><td>${esc(r.name)}</td><td>${esc(r.allowed_domains.join(", "))}</td>
+      <td><button class="ghost" data-open="${esc(r.id)}">Open</button></td></tr>`).join("") + `</tbody></table>`
+      : '<p class="muted">No robots yet. Use "New robot".</p>';
+    document.querySelectorAll("[data-open]").forEach(b => b.onclick = () => openRobot(b.dataset.open));
+  } catch (e) { err($("#robot-list"), e); }
+}
+function openRobot(id) {
+  current = robotsCache.find(r => r.id === id);
+  $("#run-card").hidden = false;
+  $("#run-title").textContent = "Run " + id;
+  $("#run-inputs").value = JSON.stringify(current.inputs || {}, null, 2);
+  $("#run-out").innerHTML = "";
+}
+$("#run-btn").onclick = async () => {
+  const out = $("#run-out"); out.innerHTML = '<p class="running">Running…</p>';
+  try {
+    const r = await post(`/robots/${current.id}/runs`, {inputs: JSON.parse($("#run-inputs").value || "{}")});
+    out.innerHTML = `<p><span class="pill ${esc(r.status)}">${esc(r.status)}</span> ${esc(r.pages_visited)} pages · ${esc(r.duration_ms)} ms ${r.error ? "· " + esc(r.error) : ""}</p>
+      <button class="ghost" id="dl-csv">Download CSV</button><button class="ghost" id="dl-json">Download JSON</button>` + datasets(r.data);
+    $("#dl-csv").onclick = () => download(`/runs/${r.run_id}/export?format=csv`, `${r.run_id}.csv`);
+    $("#dl-json").onclick = () => download(`/runs/${r.run_id}/export?format=json`, `${r.run_id}.json`);
+  } catch (e) { err(out, e); }
+};
+$("#diag-btn").onclick = async () => {
+  const out = $("#run-out"); out.innerHTML = '<p class="running">Checking selectors on the live page…</p>';
+  try { const r = await post(`/robots/${current.id}/diagnose`, {inputs: JSON.parse($("#run-inputs").value || "{}")});
+    out.innerHTML = `<p>${r.healthy ? '<span class="ok">All selectors match.</span>' : `<span class="failed">${r.issues.length} issue(s)</span>`}</p><pre>${esc(JSON.stringify(r, null, 2))}</pre>`;
+  } catch (e) { err(out, e); }
+};
+$("#repair-btn").onclick = async () => {
+  const out = $("#run-out"); out.innerHTML = '<p class="running">Looking for verified replacement selectors…</p>';
+  try { const r = await post(`/robots/${current.id}/repair`, {inputs: JSON.parse($("#run-inputs").value || "{}"), apply: false});
+    out.innerHTML = `<p>${r.fixes.length} verified fix(es), ${r.unresolved.length} unresolved. ${esc(r.note || "")}</p>` +
+      (r.patched_robot ? `<button class="primary" id="apply-fix">Save patched robot</button>` : "") + `<pre>${esc(JSON.stringify(r, null, 2))}</pre>`;
+    if (r.patched_robot) $("#apply-fix").onclick = async () => { await post("/robots", r.patched_robot); alert("Saved"); };
+  } catch (e) { err(out, e); }
+};
+$("#def-btn").onclick = async () => {
+  const r = await api(`/robots/${current.id}`);
+  $("#run-out").innerHTML = `<pre>${esc(JSON.stringify(r.definition, null, 2))}</pre>`;
+};
+
+$("#sug-btn").onclick = async () => {
+  const out = $("#sug-out"); out.innerHTML = '<p class="running">Loading page…</p>';
+  try {
+    const r = await post("/suggest", {url: $("#sug-url").value.trim(), llm_names: $("#sug-llm").checked});
+    if (!r.robot) { out.innerHTML = `<p class="muted">${esc(r.message)}</p>`; return; }
+    $("#robot-json").value = JSON.stringify(r.robot, null, 2);
+    out.innerHTML = `<p>${esc(r.items_on_page)} items on the page. Draft copied to the editor below. ${esc(r.llm_note || "")}</p>` + table(r.preview);
+  } catch (e) { err(out, e); }
+};
+$("#save-robot").onclick = async () => {
+  try { const r = await post("/robots", JSON.parse($("#robot-json").value)); $("#save-out").innerHTML = `<span class="ok">Saved ${esc(r.id)}</span>`; }
+  catch (e) { err($("#save-out"), e); }
+};
+
+async function loadMonitors() {
+  try {
+    await fillRobotSelects();
+    const ms = await api("/monitors");
+    $("#mon-list").innerHTML = ms.length ? `<table><thead><tr><th>ID</th><th>Robot</th><th>Every</th><th>Last</th><th>Status</th><th></th></tr></thead><tbody>` +
+      ms.map(m => `<tr><td>${esc(m.id)}</td><td>${esc(m.robot_id)}</td><td>${esc(m.interval_seconds)}s</td><td>${esc(m.last_run_at || "never")}</td>
+      <td><span class="pill ${esc(m.last_status || "")}">${esc(m.last_status || "-")}</span>${m.enabled ? "" : ' <span class="muted">paused</span>'}</td>
+      <td><button class="ghost" data-check="${esc(m.id)}">Check now</button><button class="ghost" data-changes="${esc(m.id)}">Changes</button>
+      <button class="ghost" data-toggle="${esc(m.id)}" data-enabled="${m.enabled}">${m.enabled ? "Pause" : "Resume"}</button></td></tr>`).join("") + `</tbody></table>`
+      : '<p class="muted">No monitors yet.</p>';
+    document.querySelectorAll("[data-check]").forEach(b => b.onclick = async () => {
+      $("#mon-out").innerHTML = '<p class="running">Checking…</p>';
+      try { const r = await post(`/monitors/${b.dataset.check}/check`); $("#mon-out").innerHTML = `<p>${esc(r.summary || r.error || r.status)}</p><pre>${esc(JSON.stringify(r, null, 2))}</pre>`; loadMonitors(); }
+      catch (e) { err($("#mon-out"), e); }
+    });
+    document.querySelectorAll("[data-changes]").forEach(b => b.onclick = async () => {
+      const cs = await api(`/monitors/${b.dataset.changes}/changes`);
+      $("#mon-out").innerHTML = cs.length ? cs.map(c => `<p><b>${esc(c.detected_at)}</b> ${esc(c.summary)}</p><pre>${esc(JSON.stringify(c.diff.datasets, null, 2))}</pre>`).join("") : '<p class="muted">No changes recorded yet.</p>';
+    });
+    document.querySelectorAll("[data-toggle]").forEach(b => b.onclick = async () => {
+      await api(`/monitors/${b.dataset.toggle}`, {method: "PATCH", body: JSON.stringify({enabled: b.dataset.enabled !== "true"})}); loadMonitors();
+    });
+  } catch (e) { err($("#mon-list"), e); }
+}
+$("#mon-create").onclick = async () => {
+  const keys = $("#mon-keys").value.split(",").map(s => s.trim()).filter(Boolean);
+  const email = $("#mon-email").value.split(",").map(s => s.trim()).filter(Boolean);
+  const spec = {robot_id: $("#mon-robot").value, interval: $("#mon-interval").value.trim(), key_fields: keys, email_to: email,
+                inputs: JSON.parse($("#mon-inputs").value || "{}")};
+  if ($("#mon-webhook").value.trim()) spec.webhook_url = $("#mon-webhook").value.trim();
+  try { const m = await post("/monitors", spec); $("#mon-out").innerHTML = `<span class="ok">Created ${esc(m.id)}</span>`; loadMonitors(); }
+  catch (e) { err($("#mon-out"), e); }
+};
+
+$("#bulk-btn").onclick = async () => {
+  const out = $("#bulk-out"); out.innerHTML = '<p class="running">Running…</p>';
+  try {
+    let b = await post(`/robots/${$("#bulk-robot").value}/bulk`, {csv: $("#bulk-csv").value, wait: false});
+    while (b.status === "running") { await new Promise(r => setTimeout(r, 1500)); b = await api(`/batches/${b.batch_id}`);
+      out.innerHTML = `<p class="running">${esc(b.done)} done, ${esc(b.failed)} failed of ${esc(b.total)}…</p>`; }
+    out.innerHTML = `<p><span class="pill ${esc(b.status)}">${esc(b.status)}</span> ${esc(b.done)} succeeded, ${esc(b.failed)} failed</p>
+      <button class="ghost" id="bdl">Download CSV</button>` + datasets(b.results?.datasets);
+    $("#bdl").onclick = () => download(`/batches/${b.batch_id}/export?format=csv`, `${b.batch_id}.csv`);
+  } catch (e) { err(out, e); }
+};
+
+async function loadWorkflows() {
+  try {
+    const ws = await api("/workflows");
+    $("#wf-list").innerHTML = ws.length ? ws.map(w => `<p><b>${esc(w.id)}</b> ${esc(w.definition.source_robot)} → ${esc(w.definition.detail_robot)}
+      <button class="ghost" data-wf="${esc(w.id)}">Run</button></p>`).join("") : '<p class="muted">No workflows yet.</p>';
+    document.querySelectorAll("[data-wf]").forEach(b => b.onclick = async () => {
+      const out = $("#wf-out"); out.innerHTML = '<p class="running">Running workflow…</p>';
+      try { let r = await post(`/workflows/${b.dataset.wf}/runs`, {wait: false});
+        while (r.status === "running") { await new Promise(x => setTimeout(x, 1500)); r = await api(`/batches/${r.batch_id}`); }
+        out.innerHTML = `<p><span class="pill ${esc(r.status)}">${esc(r.status)}</span> ${esc(r.error || "")}</p>` + datasets(r.results?.datasets); }
+      catch (e) { err(out, e); }
+    });
+  } catch (e) { err($("#wf-list"), e); }
+}
+$("#wf-save").onclick = async () => {
+  try { const w = await post("/workflows", JSON.parse($("#wf-json").value)); $("#wf-out").innerHTML = `<span class="ok">Saved ${esc(w.id)}</span>`; loadWorkflows(); }
+  catch (e) { err($("#wf-out"), e); }
+};
+
+async function loadStatus() {
+  try { const s = await api("/status"); $("#status-json").textContent = JSON.stringify(s, null, 2);
+    $("#status").textContent = `v${s.version} · scheduler ${s.scheduler ? "on" : "off"} · LLM ${s.llm ? "on" : "off"}`; }
+  catch (e) { $("#status").textContent = "API: " + e.message; }
+}
+$("#token").value = localStorage.getItem("webscout_token") || "";
+$("#token-save").onclick = () => { localStorage.setItem("webscout_token", $("#token").value); loadStatus(); loadRobots(); };
+loadStatus(); loadRobots();
+</script>
+</body>
+</html>

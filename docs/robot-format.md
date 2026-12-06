@@ -62,7 +62,26 @@ Pass a **list** to give fallbacks; the first that matches wins. That keeps robot
 ```
 
 `auto` follows the link's `href` when it has one (policy-checked like a `goto`), otherwise clicks it.
+`href` always follows the link, and `click` always clicks it.
 The run also stops at `WEBSCOUT_MAX_PAGES` page loads.
+
+**Load more buttons.** Use `"mode": "load_more"` with `next_selector` set to the button:
+
+```json
+"paginate": {"next_selector": ["#more", "button:has-text('Load more')"], "max_pages": 10, "mode": "load_more"}
+```
+
+Webscout clicks the button up to `max_pages - 1` times, with the per-host rate limit between clicks. After each click it waits for the item count to grow.
+It stops when the button disappears, no new items appear, `limit` is reached, or the clicks run out. Then it extracts all items once, so rows are never duplicated.
+A click that navigates to another page is still policy-checked.
+
+## Monitors, workflows, bulk input
+
+These are stored separately from robots and reference them by id. See the README and `examples/`:
+
+- `examples/monitors/books-prices.json`: `robot_id`, `interval`, `key_fields`, `ignore_fields`, `datasets`, `webhook_url`, `email_to`, `notify_on`, `enabled`.
+- `examples/workflows/books-list-to-detail.json`: `source_robot`, `source_inputs`, `source_dataset`, `url_field`, `detail_robot`, `detail_input`, `limit`. Detail fields are merged into each list row; name clashes become `detail_<name>`.
+- `examples/bulk/books-pages.csv`: one row per run; headers are input names, and `url` maps to `start_url`.
 
 ## Run result
 

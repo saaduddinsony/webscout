@@ -45,7 +45,8 @@ def diff(old: dict[str, Any], new: dict[str, Any], key_fields: list[str] | None 
             if k in o and n[k] != o[k]:
                 fields = sorted({f for f in set(o[k]) | set(n[k]) if o[k].get(f) != n[k].get(f)})
                 changed.append({"key": None if k == SINGLE_KEY else json.loads(k), "fields": fields,
-                                "before": {f: o[k].get(f) for f in fields}, "after": {f: n[k].get(f) for f in fields}})
+                                "before": {f: o[k].get(f) for f in fields}, "after": {f: n[k].get(f) for f in fields},
+                                "row": n[k]})
         if added or removed or changed:
             result["datasets"][name] = {"added": added, "removed": removed, "changed": changed}
             result["counts"]["added"] += len(added)

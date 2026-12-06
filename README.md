@@ -13,7 +13,7 @@ or any MCP client (Claude, Cursor, and similar agent hosts).
 - **Watches for you.** Scheduled monitors diff each run row by row and send signed webhooks (or email, if you configure SMTP).
 - **Scales out.** Bulk runs from a CSV, list-to-detail workflows, and CSV, JSON, or Google Sheets export.
 - **LLM optional.** Bring a local model or your own key to name fields and repair broken selectors. Off by default, and every proposal is checked against the live page.
-- **Local web UI** at `/ui` for running robots, building them, and managing monitors, bulk runs, and workflows.
+- **Local web UI** at `/ui`: a dashboard with light and dark themes for running robots, building them from a URL, and managing monitors (with change diffs), bulk runs, and workflows.
 - **Polite by default.** Domain allowlist, robots.txt, per-host rate limiting, and an honest User-Agent. No CAPTCHA solving, no stealth.
 - **Yours.** Runs on your machine with SQLite storage. Apache-2.0 licensed, with Apache, MIT, and BSD dependencies only.
 
@@ -132,9 +132,21 @@ webscout repair books-toscrape --apply
 
 ## Web UI
 
-`webscout serve` also serves a small local UI at <http://127.0.0.1:8787/ui>. Paste your API token under Settings.
-The UI covers robots (run, download CSV or JSON, diagnose, repair), new robot (suggest and edit JSON), monitors, bulk runs, workflows, and status.
-It is one static file with no external scripts and a strict Content-Security-Policy.
+`webscout serve` serves a local dashboard at <http://127.0.0.1:8787/ui>. The first time, paste your API token (it stays in your browser).
+
+![Overview](docs/img/ui-overview-light.png)
+
+- **Overview**: robots, runs today, rows extracted, active monitors, recent runs, and a 7-day chart.
+- **Robots**: table or card view with status, last run, rows and a quick **Run** button. A robot opens to a data table (sticky header, sort, filter, column toggles, pagination, CSV/JSON download), its steps, run history and definition. **Diagnose** and **Repair** live there too.
+- **New robot**: paste a URL, **Suggest**, review the detected fields (rename or remove them), then save. The JSON is still editable.
+- **Monitors**: human intervals ("Every 1 hour"), last check in your local time, and a change view with added (green), removed (red) and changed (amber) rows.
+- **Runs, Bulk, Workflows, Settings** for everything else. Light and dark themes (follows your system, toggle in the top bar).
+- Keyboard: `Ctrl/⌘ K` or `/` opens search, `Esc` closes dialogs, everything is reachable with Tab. Layout works down to phone width.
+
+![Monitor changes, dark](docs/img/ui-monitor-diff-dark.png)
+
+It is plain ES modules with no build step and no runtime network requests: Inter and the icons are bundled
+(see `src/webscout/static/LICENSES.md`), and a strict Content-Security-Policy applies (`script-src 'self'`).
 
 ## MCP (for AI agents)
 
@@ -197,6 +209,8 @@ WEBSCOUT_API_TOKEN=change-me webscout serve            # http://127.0.0.1:8787, 
 | POST | `/robots/{id}/diagnose` | `{"inputs": {...}}` |
 | POST | `/robots/{id}/repair` | `{"inputs": {...}, "apply": false}` |
 | GET | `/status` | what is enabled |
+| GET | `/overview` | dashboard numbers: stats, 7-day counts, recent runs (`?since=`, `?tz_offset=`) |
+| GET | `/runs` | recent runs across robots (`?limit=&robot_id=&status=`) |
 | GET | `/ui` | web UI |
 
 Features that are not configured (LLM, Sheets) return `409` with the variable you need to set.

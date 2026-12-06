@@ -27,7 +27,8 @@ CREATE TABLE IF NOT EXISTS runs (
     pages_visited INTEGER DEFAULT 0,
     log TEXT,
     started_at TEXT NOT NULL,
-    finished_at TEXT
+    finished_at TEXT,
+    duration_ms INTEGER
 );
 CREATE INDEX IF NOT EXISTS runs_robot_idx ON runs(robot_id, started_at);
 CREATE TABLE IF NOT EXISTS monitors (
@@ -79,6 +80,28 @@ CREATE TABLE IF NOT EXISTS workflows (
 """
 
 
+def count_rows(data: Any) -> int:
+    """Total rows across all list datasets of a run (single-object datasets count as 1)."""
+    if not isinstance(data, dict):
+        return 0
+    n = 0
+    for k, v in data.items():
+        if k.startswith("_"):
+            continue
+        n += len(v) if isinstance(v, list) else (1 if v else 0)
+    return n
+
+
+def _duration_ms(started: str | None, finished: str | None) -> int | None:
+    if not started or not finished:
+        return None
+    try:
+        a, b = datetime.fromisoformat(started), datetime.fromisoformat(finished)
+    except ValueError:
+        return None
+    return max(0, int((b - a).total_seconds() * 1000))
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -95,6 +118,8 @@ class Storage:
             cols = {r["name"] for r in c.execute("PRAGMA table_info(runs)").fetchall()}
             if "batch_id" not in cols:
                 c.execute("ALTER TABLE runs ADD COLUMN batch_id TEXT")
+            if "duration_ms" not in cols:
+                c.execute("ALTER TABLE runs ADD COLUMN duration_ms INTEGER")
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=30)
@@ -149,7 +174,7 @@ class Storage:
     def finish_run(self, run_id: str, result: dict[str, Any]) -> None:
         with self._conn() as c:
             c.execute(
-                """UPDATE runs SET status=?, data=?, error=?, pages_visited=?, log=?, finished_at=?
+                """UPDATE runs SET status=?, data=?, error=?, pages_visited=?, log=?, finished_at=?, duration_ms=?
                    WHERE id=?""",
                 (
                     result["status"],
@@ -158,6 +183,7 @@ class Storage:
                     result.get("pages_visited", 0),
                     json.dumps(result.get("log", [])),
                     result.get("finished_at") or now_iso(),
+                    result.get("duration_ms"),
                     run_id,
                 ),
             )
@@ -195,9 +221,52 @@ class Storage:
             "started_at": row["started_at"],
             "finished_at": row["finished_at"],
         }
+        out["duration_ms"] = row["duration_ms"] if row["duration_ms"] is not None else _duration_ms(row["started_at"], row["finished_at"])
+        data = json.loads(row["data"]) if row["data"] else {}
+        out["rows"] = count_rows(data)
         if include_data:
-            out["data"] = json.loads(row["data"]) if row["data"] else {}
+            out["data"] = data
             out["log"] = json.loads(row["log"]) if row["log"] else []
+        return out
+
+    def recent_runs(self, limit: int = 20, robot_id: str | None = None, status: str | None = None,
+                    since: str | None = None) -> list[dict[str, Any]]:
+        where, args = [], []
+        if robot_id:
+            where.append("robot_id=?"); args.append(robot_id)
+        if status:
+            where.append("status=?"); args.append(status)
+        if since:
+            where.append("started_at>=?"); args.append(since)
+        sql = "SELECT * FROM runs" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY started_at DESC, rowid DESC LIMIT ?"
+        with self._conn() as c:
+            rows = c.execute(sql, (*args, limit)).fetchall()
+        return [self._run_row(r, include_data=False) for r in rows]
+
+    def run_counts_by_day(self, since: str, tz_offset_minutes: int = 0) -> list[dict[str, Any]]:
+        """Runs per (local) day and status. `since` is an ISO instant; days are bucketed in the caller's UTC offset."""
+        with self._conn() as c:
+            rows = c.execute(
+                "SELECT substr(datetime(started_at, ?),1,10) AS day, status, COUNT(*) AS n FROM runs WHERE started_at>=? GROUP BY day, status",
+                (f"{int(tz_offset_minutes):+d} minutes", since),
+            ).fetchall()
+        return [{"day": r["day"], "status": r["status"], "n": r["n"]} for r in rows]
+
+    def last_run_by_robot(self) -> dict[str, dict[str, Any]]:
+        with self._conn() as c:
+            rows = c.execute(
+                """SELECT r.* FROM runs r JOIN (
+                       SELECT g.robot_id, (SELECT x.rowid FROM runs x WHERE x.robot_id=g.robot_id
+                                           ORDER BY x.started_at DESC, x.rowid DESC LIMIT 1) AS mid
+                       FROM (SELECT DISTINCT robot_id FROM runs) g) m
+                   ON r.rowid=m.mid"""
+            ).fetchall()
+            counts = {r["robot_id"]: r["n"] for r in c.execute("SELECT robot_id, COUNT(*) AS n FROM runs GROUP BY robot_id")}
+        out = {}
+        for r in rows:
+            item = self._run_row(r, include_data=False)
+            item["total_runs"] = counts.get(r["robot_id"], 0)
+            out[r["robot_id"]] = item
         return out
 
 

@@ -42,7 +42,7 @@ Issues = "https://github.com/saaduddinsony/webscout/issues"
 where = ["src"]
 
 [tool.setuptools.package-data]
-webscout = ["static/*"]
+webscout = ["static/*", "static/fonts/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

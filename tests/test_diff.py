@@ -8,7 +8,9 @@ def test_keyed_diff_added_removed_changed():
     ch = d["datasets"]["items"]
     assert ch["added"] == [{"url": "d", "price": 4}]
     assert ch["removed"] == [{"url": "c", "price": 3}]
-    assert ch["changed"] == [{"key": ["b"], "fields": ["price"], "before": {"price": 2}, "after": {"price": 5}}]
+    assert ch["changed"][0]["key"] == ["b"] and ch["changed"][0]["fields"] == ["price"]
+    assert ch["changed"][0]["before"] == {"price": 2} and ch["changed"][0]["after"] == {"price": 5}
+    assert ch["changed"][0]["row"]["price"] == 5  # the full new row, so UIs can label the change
     assert d["counts"] == {"added": 1, "removed": 1, "changed": 1}
     assert summarize(d) == "items: +1 added, -1 removed, 1 changed"
 

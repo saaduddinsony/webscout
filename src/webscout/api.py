@@ -61,6 +61,17 @@ class CodegenRequest(BaseModel):
     robot_id: str | None = None
 
 
+UI_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; "
+          "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+UI_ASSETS = {
+    "app.css": "text/css; charset=utf-8",
+    "theme.js": "text/javascript; charset=utf-8",
+    "fonts/inter-latin-wght.woff2": "font/woff2",
+    **{n + ".js": "text/javascript; charset=utf-8" for n in
+       ("app", "lib", "icons", "datatable", "view-home", "view-robots", "view-new", "view-monitors", "view-ops")},
+}
+
+
 def _err(e: Exception) -> HTTPException:
     if isinstance(e, NotFound):
         return HTTPException(status_code=404, detail=str(e))
@@ -322,16 +333,34 @@ def create_app(service: Webscout | None = None, scheduler: bool | None = None) -
                 "sheets": bool(st.google_service_account), "robots_txt": st.respect_robots_txt,
                 "min_delay_ms": st.min_delay_ms, "global_allowed_domains": st.global_allowed_domains}
 
-    # local web UI (M6). The page itself has no data; it calls the API with your token.
+    @app.get("/overview", dependencies=deps)
+    def overview(since: str | None = None, tz_offset: int = 0) -> dict[str, Any]:
+        """`since` = start of the user's day (ISO); `tz_offset` = minutes east of UTC, so the 7-day chart buckets by local day."""
+        return ws.overview(since, tz_offset_minutes=max(-14 * 60, min(14 * 60, tz_offset)))
+
+    @app.get("/runs", dependencies=deps)
+    def recent_runs(limit: int = 30, robot_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
+        return ws.recent_runs(limit, robot_id, status)
+
+    # local web UI. The pages carry no data; they call this API with your token. No third-party requests.
     @app.get("/", include_in_schema=False)
     def root() -> RedirectResponse:
         return RedirectResponse("/ui")
 
     @app.get("/ui", include_in_schema=False)
+    @app.get("/ui/", include_in_schema=False)
     def ui() -> HTMLResponse:
         html = resources.files("webscout").joinpath("static/index.html").read_text(encoding="utf-8")
-        return HTMLResponse(html, headers={"Cache-Control": "no-store",
-                                           "Content-Security-Policy": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:"})
+        return HTMLResponse(html, headers={"Cache-Control": "no-store", "Content-Security-Policy": UI_CSP,
+                                           "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer"})
+
+    @app.get("/ui/assets/{name:path}", include_in_schema=False)
+    def ui_asset(name: str) -> Response:
+        if name not in UI_ASSETS:
+            raise HTTPException(status_code=404, detail="not found")
+        data = resources.files("webscout").joinpath("static/" + name).read_bytes()
+        return Response(data, media_type=UI_ASSETS[name],
+                        headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
 
     @app.post("/convert/codegen", dependencies=deps)
     def convert_codegen(body: CodegenRequest) -> dict[str, Any]:

@@ -41,6 +41,7 @@ class Webscout:
         self._sem = asyncio.Semaphore(max(1, self.settings.max_concurrency))
         self._tasks: set[asyncio.Task] = set()
         self._scheduler: asyncio.Task | None = None
+        self._monitor_locks: dict[str, asyncio.Lock] = {}
         self.llm = LLM(self.settings)
 
     # robots
@@ -116,6 +117,44 @@ class Webscout:
     def list_runs(self, robot_id: str, limit: int = 20) -> list[dict[str, Any]]:
         self.get_robot(robot_id)
         return self.storage.list_runs(robot_id, limit)
+
+    def recent_runs(self, limit: int = 30, robot_id: str | None = None, status: str | None = None) -> list[dict[str, Any]]:
+        names = {r["id"]: r["name"] for r in self.storage.list_robots()}
+        out = self.storage.recent_runs(max(1, min(limit, 200)), robot_id, status)
+        for r in out:
+            r["robot_name"] = names.get(r["robot_id"], r["robot_id"])
+        return out
+
+    def overview(self, since: str | None = None, days: int = 7, tz_offset_minutes: int = 0) -> dict[str, Any]:
+        """Everything the dashboard's first screen needs in one call."""
+        from datetime import datetime, timedelta, timezone
+
+        now = datetime.now(timezone.utc)
+        since = since or now.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+        robots = self.storage.list_robots()
+        monitors = self.storage.list_monitors()
+        today = self.storage.recent_runs(1000, since=since)
+        tz = timezone(timedelta(minutes=tz_offset_minutes))
+        local_midnight = now.astimezone(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+        week = self.storage.run_counts_by_day((local_midnight - timedelta(days=days - 1)).astimezone(timezone.utc).isoformat(), tz_offset_minutes)
+        last = self.storage.last_run_by_robot()
+        names = {r["id"]: r["name"] for r in robots}
+        recent = self.storage.recent_runs(8)
+        for r in recent:
+            r["robot_name"] = names.get(r["robot_id"], r["robot_id"])
+        return {
+            "stats": {
+                "robots": len(robots),
+                "runs_today": len(today),
+                "runs_today_failed": sum(1 for r in today if r["status"] in ("failed", "blocked")),
+                "rows_today": sum(r["rows"] for r in today),
+                "monitors_active": sum(1 for m in monitors if m["enabled"]),
+                "monitors_total": len(monitors),
+            },
+            "by_day": week,
+            "recent_runs": recent,
+            "last_run_by_robot": last,
+        }
 
     def latest_result(self, robot_id: str) -> dict[str, Any]:
         self.get_robot(robot_id)
@@ -201,7 +240,14 @@ class Webscout:
         return self.storage.list_changes(monitor_id, limit)
 
     async def check_monitor(self, monitor_id: str) -> dict[str, Any]:
-        """Run the monitor's robot now, diff against the last snapshot, and alert on changes."""
+        """Run the monitor's robot now, diff against the last snapshot, and alert on changes.
+
+        Checks of the same monitor are serialised, so a manual check and a scheduled one never race on the snapshot.
+        """
+        async with self._monitor_locks.setdefault(monitor_id, asyncio.Lock()):
+            return await self._check_monitor(monitor_id)
+
+    async def _check_monitor(self, monitor_id: str) -> dict[str, Any]:
         m = self.storage.get_monitor(monitor_id)
         if not m:
             raise NotFound(f"monitor '{monitor_id}' not found")

@@ -40,7 +40,7 @@ In stock,https://books.toscrape.com/media/cache/2c/da/…jpg,£51.77,51.77,star-
 | | Command | Needs |
 |---|---|---|
 | **Write JSON** | see [docs/robot-format.md](docs/robot-format.md) | an editor |
-| **Suggest (headless)** | `webscout suggest https://site/list --out robot.json` | nothing. Finds the main repeating list, proposes fields and pagination, and previews rows. No LLM |
+| **Suggest (headless)** | `webscout suggest https://site/list --out robot.json` | nothing. Finds the main repeating list (product-like cards over a large nav/sidebar), proposes fields and pagination, and previews rows. No LLM |
 | **Record (headed)** | `webscout record https://site --out robot.json` | a desktop display. Opens Playwright codegen; your clicks and typing become steps |
 
 You already have a Playwright codegen script? Run `webscout convert script.py --out robot.json`.

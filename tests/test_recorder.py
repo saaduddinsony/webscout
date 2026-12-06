@@ -106,3 +106,18 @@ def test_suggest_respects_robots_txt(site, settings):
 
     with pytest.raises(PolicyError):
         asyncio.run(suggest(f"{site}/private/secret.html", settings))
+
+
+def test_suggest_prefers_product_cards_over_a_large_sidebar(site, settings):
+    """A category sidebar with many thin links must not beat a smaller product grid."""
+    res = asyncio.run(suggest(f"{site}/nav-heavy.html", settings))
+    assert res["items_on_page"] == 4, res
+    first = res["preview"][0]
+    assert first["title"] == "Walnut Desk"
+    assert first["url"] == f"{site}/desk.html"
+    assert "£249.00" in first.values()
+    titles = [r["title"] for r in res["preview"]]
+    assert "Travel" not in titles and "Mystery" not in titles
+    fields = res["robot"]["steps"][1]["fields"]
+    assert "btn" not in fields and "button" not in fields
+    assert "Add to basket" not in json.dumps(res["preview"])

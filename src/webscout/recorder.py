@@ -203,7 +203,7 @@ SUGGEST_JS = r"""
   const goodClass = c => c && !/\d{3,}/.test(c) && c.length < 40;
   const sig = el => el.tagName.toLowerCase() + [...el.classList].filter(goodClass).sort().map(c => '.' + esc(c)).join('');
   const txt = el => (el.textContent || '').replace(/\s+/g, ' ').trim();
-  const skip = new Set(['script','style','br','option','meta','link','svg','path','noscript','head','title']);
+  const skip = new Set(['script','style','br','option','meta','link','svg','path','noscript','head','title','button','input','select','textarea']);
   const uniqueSel = el => {
     if (el.id && !/\d{3,}/.test(el.id)) return '#' + esc(el.id);
     let sel = sig(el);
@@ -228,9 +228,22 @@ SUGGEST_JS = r"""
       if (els.length < 3) continue;
       const avg = els.reduce((a, e) => a + Math.min(txt(e).length, 300), 0) / els.length;
       if (avg < 5) continue;
-      const rich = els[0].querySelectorAll('a,img,h1,h2,h3,h4,h5,h6,p,span,strong,em,time').length;
+      const sample = els[0];
+      const rich = sample.querySelectorAll('a,img,h1,h2,h3,h4,h5,h6,p,span,strong,em,time').length;
       if (rich === 0 && avg < 20) continue;
-      const score = els.length * Math.log(2 + avg) * Math.log(2 + rich);
+      // Prefer product-like cards (image, heading, price) over a large thin nav/sidebar list.
+      const hasImg = !!sample.querySelector('img');
+      const hasHeading = !!sample.querySelector('h1,h2,h3,h4,h5,h6');
+      const priceLike = els.slice(0, Math.min(5, els.length)).some(e => /[$£€¥₹]\s*\d|\d[.,]\d{2}\s*[$£€¥₹]/.test(txt(e)));
+      const thin = !hasImg && rich <= 2;
+      const inNav = !!(parent.closest && parent.closest('nav, aside, footer, [role="navigation"]'));
+      let bonus = 1;
+      if (hasImg) bonus *= 3;
+      if (hasHeading) bonus *= 2;
+      if (priceLike) bonus *= 3;
+      if (inNav) bonus *= 0.15;
+      if (thin) bonus *= 0.25;
+      const score = Math.log(1 + els.length) * Math.log(2 + avg) * Math.log(2 + rich) * bonus;
       if (!best || score > best.score) best = { score, parent, sig: s, els };
     }
   }
@@ -276,6 +289,7 @@ SUGGEST_JS = r"""
     if (Object.keys(fields).length >= 8) break;
     if (link && link.contains(el)) continue;
     const t = txt(el);
+    if (/^(add to (basket|cart|bag)|buy now|shop now)$/i.test(t)) continue;
     let name;
     if (/^[\s$£€¥₹]*\d[\d.,]*\s*[$£€¥₹]?$/.test(t) && /[$£€¥₹]|\d[.,]\d{2}$/.test(t)) name = 'price';
     else if (el.classList.length && goodClass(el.classList[0])) name = el.classList[0].toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');

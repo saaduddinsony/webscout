@@ -79,3 +79,18 @@ def test_books_toscrape_list_to_detail_workflow(settings):
     assert len(items) == 3
     assert all(len(i["upc"]) == 16 for i in items)
     assert items[0]["title"] == "A Light in the Attic" and items[0]["category"] == "Poetry"
+
+
+
+def test_books_toscrape_suggest_travel_category_not_sidebar(settings):
+    """Travel has only 11 books; the category sidebar has ~50 links. Suggest must pick the books."""
+    settings.min_delay_ms = 1000
+    res = asyncio.run(suggest("https://books.toscrape.com/catalogue/category/books/travel_2/index.html", settings))
+    assert res["robot"], res
+    assert res["items_on_page"] == 11, res
+    first = res["preview"][0]
+    assert first["title"] == "It's Only the Himalayas"
+    assert any("45.17" in str(v) for v in first.values())
+    assert first["title"] != "Travel"
+    sel = res["robot"]["steps"][1]["item_selector"]
+    assert "product_pod" in sel or "col-lg-3" in sel, sel

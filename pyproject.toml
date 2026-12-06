@@ -1,0 +1,45 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "webscout"
+version = "0.1.0"
+description = "Open-source, self-hosted web robots for AI agents: deterministic Playwright runner, recorder, REST API and MCP server."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "S M Saad Uddin" }]
+requires-python = ">=3.11"
+keywords = ["scraping", "playwright", "mcp", "ai-agents", "web-robots", "browser-automation"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Internet :: WWW/HTTP :: Browsers",
+]
+# Every runtime dependency is Apache-2.0, MIT or BSD licensed.
+dependencies = [
+  "playwright>=1.45",   # Apache-2.0
+  "pydantic>=2.6",      # MIT
+  "httpx>=0.27",        # BSD-3-Clause
+  "fastapi>=0.110",     # MIT
+  "uvicorn>=0.29",      # BSD-3-Clause
+  "mcp>=2.0",           # MIT
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]   # MIT
+
+[project.scripts]
+webscout = "webscout.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/saaduddinsony/webscout"
+Issues = "https://github.com/saaduddinsony/webscout/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: hits example.com / books.toscrape.com (opt-in with WEBSCOUT_LIVE_TESTS=1)"]

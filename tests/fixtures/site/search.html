@@ -1,0 +1,20 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Search</title></head>
+<body>
+<label for="q">Search catalogue</label>
+<input id="q" name="q" placeholder="Search">
+<select id="sort"><option value="name">Name</option><option value="price">Price</option></select>
+<button id="go" type="button">Search</button>
+<div id="results"></div>
+<script>
+const data = ["Walnut Desk", "Oak Shelf", "Oak Table", "Pine Stool"];
+document.getElementById("go").addEventListener("click", () => {
+  const q = document.getElementById("q").value.toLowerCase();
+  const sort = document.getElementById("sort").value;
+  setTimeout(() => {
+    const hits = data.filter(d => d.toLowerCase().includes(q));
+    document.getElementById("results").innerHTML =
+      `<p class="summary">${hits.length} results for ${q} (sorted by ${sort})</p>` +
+      hits.map(h => `<div class="result"><span class="title">${h}</span></div>`).join("");
+  }, 300);
+});
+</script></body></html>

@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Login</title></head>
+<body>
+<input id="user" placeholder="Username"><input id="password" type="password" placeholder="Password">
+<button id="login" type="button">Sign in</button><p id="status"></p>
+<script>
+document.getElementById("login").addEventListener("click", () => {
+  const ok = document.getElementById("password").value === "letmein";
+  document.getElementById("status").textContent = ok ? "Welcome " + document.getElementById("user").value : "Denied";
+});
+</script></body></html>
